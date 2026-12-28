@@ -4,7 +4,7 @@ import React from "react";
 // Static files live at public/n7-pinball/ (index.html + assets/).
 export default function PinballGame() {
   return (
-    <div style={{ position: "fixed", inset: 0, background: "#05060a", zIndex: 50 }}>
+    <div style={{ width: "100%", height: "calc(100dvh - 52px)", background: "#05060a" }}>
       <iframe
         src="/n7-pinball/index.html"
         title="N7 Pinball"
