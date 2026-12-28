@@ -225,7 +225,7 @@ const camBoss = GOAL - W + 240;
 function reset(){
   clock=0;ice=[];rings=[];nextIce=480;
   king={x:140,y:GROUND_Y,vy:0,onGround:true,dir:1,hp:100,maxhp:100,
-        st:'idle',walkPhase:0,atkT:0,atkFrame:0,atkHit:false,hurtT:0,inv:0,landT:0,blocking:false,diving:false};
+        st:'idle',walkPhase:Math.PI,gait:0,atkT:0,atkFrame:0,atkHit:false,hurtT:0,inv:0,landT:0,blocking:false,diving:false};
   enemies=[]; vfx=[]; particles=[]; fireballs=[]; score=0; shake=0;
   cam=0; nextSpawn=620; phase='march'; boss=null; bannerT=0; interT=0;
   hitStop=0; hurtFlash=0; ambient=[]; pops=[];
@@ -305,11 +305,17 @@ function updateKing(dt){
     const travel=Math.abs(nx-k.x);k.x=nx;
     if(!travel&&k.onGround)k.st='idle';
     const prevStep=Math.floor(k.walkPhase/Math.PI);
-    if(k.onGround)k.walkPhase += travel*Math.PI/STEP_LENGTH;
+    if(k.onGround && travel){
+      k.walkPhase=(k.walkPhase+travel*Math.PI/STEP_LENGTH)%(2*Math.PI);
+    }
     if(k.onGround&&prevStep!==Math.floor(k.walkPhase/Math.PI)){
       for(let i=0;i<5;i++)particles.push({x:k.x+mv*STEP_LENGTH/2,y:k.y-3,vx:-mv*(1+Math.random()*2),vy:-Math.random()*3,t:0,dur:160});
     }
   } else if(k.blocking && k.onGround){ k.st='block'; }
+  // Ease the shoulders into motion and let the free boot settle on release.
+  const moving=k.st==='walk' && k.onGround;
+  k.gait=Math.max(0,Math.min(1,k.gait+(moving?dt/155:-dt/145)));
+  if(!k.gait)k.walkPhase=Math.round(k.walkPhase/Math.PI)*Math.PI;
   if(k.x<40)k.x=40;
   if(keys.jump && k.onGround && !k.blocking){ k.vy=-12.5; k.onGround=false; SFX.jump(); }
   // aerial DIVE attack: press strike while airborne -> plunge Excalibur down
@@ -736,10 +742,16 @@ function drawShadow(wx, wid, al){
   ctx.beginPath(); ctx.ellipse(wx-cam, GROUND_Y+8, wid, wid*0.24, 0, 0, 7); ctx.fill();
 }
 // A cycle is two steps. Phase advances by actual ground travel, not frame count.
-const STEP_LENGTH=68;
+const STEP_LENGTH=64;
 function drawMarch(k){
-  const art=IMG.march, p=k.walkPhase, swing=Math.cos(p);
-  const hipY=-76+2.8*Math.cos(2*p-.52), sway=1.4*Math.sin(2*p);
+  const art=IMG.march, p=k.walkPhase;
+  const weight=k.gait*k.gait*(3-2*k.gait);
+  const settle=k.st==='idle'?1-weight:0;
+  const swing=Math.cos(p-.28)*weight;
+  const breath=Math.sin(clock/530)*(1-weight);
+  const hipY=-78.5-(2.5-2.5*Math.cos(2*p-.45))*(1-settle)+.65*breath;
+  const sway=1.3*Math.sin(2*p-.65)*weight;
+  const front=Math.round(p/Math.PI)%2;
   ctx.save();
   ctx.translate(k.x-cam,k.y);ctx.scale(k.dir,1);
   ctx.imageSmoothingEnabled=true;
@@ -749,19 +761,24 @@ function drawMarch(k){
     ctx.restore();
   }
   function leg(offset,near){
-    const f=((p/Math.PI+offset)%2), air=Math.max(0,f-1);
-    const lift=Math.sin(Math.PI*air);
-    // Stance cancels the body's forward travel. The trailing toe then lifts and swings through.
-    const ankleX=STEP_LENGTH*(f<=1 ? .5-f:air-.5-Math.sin(2*Math.PI*air)*.195);
-    const ankleY=-12-17*lift;
-    const hipX=sway+(near?-4:4);
+    const f=(p/Math.PI+offset)%2;
+    const air=Math.max(0,f-1), roll=Math.max(0,(f-.78)/.22);
+    // Transfer weight from heel to toe, then carry the boot low over the road.
+    const ease=x=>x*x*(3-2*x);
+    const trail=f<1?ease(roll):1-ease(Math.min(1,air/.65));
+    const heel=f<1?1-ease(Math.min(1,f/.17)):ease(Math.max(0,(air-.70)/.30));
+    const boot=(.30*trail-.12*heel)*weight;
+    const lift=8*Math.sin(Math.PI*air)**2*(1.12-.5*air)*(1-settle);
+    const foot=STEP_LENGTH*(.5-f+2*ease(air));
+    const ankleX=foot*(1-settle)+(offset===front?32:-32)*settle;
+    const ankleY=-11.7-lift-Math.max(0,19*Math.sin(boot),-9*Math.sin(boot));
+    const hipX=sway+(near?-1:1);
     const dx=ankleX-hipX,dy=ankleY-hipY;
     const dist=Math.hypot(dx,dy);
-    const bend=Math.sqrt(Math.max(0,38*38-dist*dist));
+    const bend=Math.sqrt(Math.max(0,37.5**2-dist*dist/4));
     const kneeX=hipX+dx/2+bend*dy/dist,kneeY=hipY+dy/2-bend*dx/dist;
     const thigh=Math.atan2(hipX-kneeX,kneeY-hipY);
     const shin=Math.atan2(kneeX-ankleX,ankleY-kneeY);
-    const boot=lift*(.52-.86*air);
     ctx.save();
     if(!near)ctx.filter='brightness(63%)';
     part(ankleX,ankleY,boot,.179,241,1090,196,119,301,1132);
@@ -770,13 +787,13 @@ function drawMarch(k){
     part(kneeX,kneeY,shin,.177,289,838,93,107,334,891);
     ctx.restore();
   }
-  part(-9,hipY-50,.048+.044*Math.sin(2*p-.8),.194,651,643,560,597,1138,688);
+  part(-10,hipY-50,-.22+.155*weight+.025*Math.sin(2*p-.8)*weight,.217,651,643,560,597,1138,688);
   leg(1,false);
   leg(0,true);
   // Far arm, cuirass and sword arm counter the moving thighs.
-  part(13,hipY-39,-.25-.32*swing,.191,769,22,117,362,815,94);
-  part(sway,hipY,.012*Math.sin(p),.198,135,10,345,536,331,504);
-  part(sway-18,hipY-39,.127*swing-.035,.205,731,20,389,608,815,94);
+  part(13,hipY-39,-.17-.12*swing,.191,769,22,117,362,815,94);
+  part(sway,hipY,.037*weight+.009*Math.sin(p)*weight,.198,135,10,345,536,331,504);
+  part(sway-16,hipY-39,.065*swing-.03,.205,731,20,389,608,815,94);
   ctx.restore();
 }
 
@@ -912,7 +929,7 @@ function draw(){
     }
     ctx.globalAlpha=1;
   }
-  if(k.st==='walk'&&k.onGround&&k.landT<=0&&!k.blocking&&k.hurtT<=0)drawMarch(k);
+  if((k.st==='walk'||k.st==='idle')&&k.onGround&&k.landT<=0&&!k.blocking&&k.hurtT<=0)drawMarch(k);
   else drawSprite(kimg,k.x+k.dir*(lunge-13*recoil),k.y+lift,k.dir,kimg.height*KING_SCALE,lean-.09*recoil);
   for(const r of rings){
     const p=r.t/360;
